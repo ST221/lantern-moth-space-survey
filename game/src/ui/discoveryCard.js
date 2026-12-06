@@ -2,7 +2,7 @@
 // did to fuel, hull and data, and where an echo beacon now points.
 import { RING_VALUE } from '../config.js';
 import { COLORS, TYPE, panel, label, labelWidth, text, wrap, plate, keyHint, font, roundRect } from './theme.js';
-import { mobileLayout, cardCloseBox } from './layout.js';
+import { mobileLayout, cardCloseBox, compactLayout, legacyUi } from './layout.js';
 import { drawFindIcon } from './icons.js';
 import { effectChips } from './hud.js';
 import { DISCOVERY } from '../sim/discoveries.js';
@@ -137,20 +137,23 @@ function fitText(ctx, str, width, size, weight = 700) {
   return s;
 }
 
-/** The survey card across the phone, with a close box big enough for a thumb. */
-export function drawDiscoveryCardMobile(ctx, state, w, h, time) {
+/**
+ * The survey card across the phone, with a close box big enough for a thumb. The compact console
+ * passes its own box and no close box (the keyboard closes it).
+ */
+export function drawDiscoveryCardMobile(ctx, state, w, h, time, { box = null, closable = true } = {}) {
   if (!state.card) return;
   const entry = state.card.entry;
   const planet = state.sector.byId.get(entry.planet);
-  const { card: c, wide } = mobileLayout(w, h);
+  const { card: c, wide } = box ? { card: box, wide: true } : mobileLayout(w, h);
   ctx.save();
   const rise = Math.min(1, (7 - state.card.timer) * 4);
   ctx.globalAlpha = rise;
   ctx.translate(0, (1 - rise) * 20);
   panel(ctx, c.x, c.y, c.w, c.h, { notch: 8, edge: entry.color + '99', opaque: true });
   const head = `SURVEY CARD · ${entry.world.toUpperCase()}`;
-  label(ctx, head, c.x + 12, c.y + 22, entry.color, fitText(ctx, head, c.w - 70, 12, 600));
-  if (!state.card.feature) {
+  label(ctx, head, c.x + 12, c.y + 22, entry.color, fitText(ctx, head, c.w - (closable ? 70 : 24), 12, 600));
+  if (closable && !state.card.feature) {
     const b = cardCloseBox(w, h), bx = b.x + b.w / 2, by = b.y + b.h / 2;
     ctx.strokeStyle = COLORS.ink;
     ctx.lineWidth = 2;
@@ -201,22 +204,35 @@ export function featureContinueBox(w, h) {
   return { x: (w - bw) / 2, y: h - 8 - 14 - 48, w: bw, h: 48 };
 }
 
-/** The big find, filling the phone; a tap anywhere (or the button) carries on. */
-export function drawDiscoveryFeatureMobile(ctx, state, w, h, time) {
+/**
+ * The big find, filling the phone; a tap anywhere (or the button) carries on. The compact console
+ * passes its own box (left of the survey log) and asks for the E key in place of the button.
+ */
+export function drawDiscoveryFeatureMobile(ctx, state, w, h, time, { box = null, keys = false } = {}) {
   if (!state.card) return;
   const entry = state.card.entry;
   const planet = state.sector.byId.get(entry.planet);
-  const wide = w >= 640;
-  const px = 8, py = 8, pw = w - 16, ph = h - 16;
-  ctx.fillStyle = 'rgba(2,4,10,0.6)';
+  const { x: px, y: py, w: pw, h: ph } = box ?? { x: 8, y: 8, w: w - 16, h: h - 16 };
+  const wide = pw >= 624;
+  ctx.fillStyle = keys ? 'rgba(2,4,10,0.3)' : 'rgba(2,4,10,0.6)';
   ctx.fillRect(0, 0, w, h);
+  if (keys) {
+    // A halo in the find's colour, as on the desktop panel.
+    ctx.save();
+    ctx.shadowColor = entry.color;
+    ctx.shadowBlur = 28;
+    ctx.strokeStyle = entry.color + '55';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(px + 3, py + 3, pw - 6, ph - 6);
+    ctx.restore();
+  }
   panel(ctx, px, py, pw, ph, { notch: 10, edge: entry.color + 'aa', opaque: true });
   const head = `DISCOVERY · ${entry.world.toUpperCase()}`;
   label(ctx, head, px + 14, py + 24, entry.color, fitText(ctx, head, pw - 28, 13, 600));
-  const btn = featureContinueBox(w, h);
+  const btn = keys ? { x: px, y: py + ph - 30, w: pw, h: 0 } : featureContinueBox(w, h);
   // Upright: the vista on top and the words below. Sideways: the vista on the left.
   const vw = wide ? Math.round((pw - 36) * 0.42) : pw - 24;
-  const vh = wide ? btn.y - py - 46 : Math.min(220, Math.round(pw * 0.56));
+  const vh = wide ? btn.y - py - 46 : Math.min(keys ? 172 : 220, Math.round(pw * 0.56));
   const vx = px + 12, vy = py + 36;
   ctx.drawImage(vistaCanvas(planet, vw, vh, starGlowFor(state, planet)), vx, vy);
   ctx.strokeStyle = entry.color + '77';
@@ -242,6 +258,11 @@ export function drawDiscoveryFeatureMobile(ctx, state, w, h, time) {
     text(ctx, line, tx, ty, { size, weight, color });
     ty += size + 5;
   }
+  if (keys) {
+    const cw = labelWidth(ctx, 'CONTINUE', 12);
+    keyHint(ctx, 'E', 'CONTINUE', px + pw - 14 - cw - 40, py + ph - 12, { size: 12 });
+    return;
+  }
   roundRect(ctx, btn.x, btn.y, btn.w, btn.h, 8);
   ctx.fillStyle = 'rgba(255,207,107,0.14)';
   ctx.fill();
@@ -250,4 +271,26 @@ export function drawDiscoveryFeatureMobile(ctx, state, w, h, time) {
   ctx.stroke();
   ctx.lineWidth = 1;
   text(ctx, 'CONTINUE', btn.x + btn.w / 2, btn.y + 30, { size: 16, weight: 800, color: COLORS.amber, align: 'center' });
+}
+
+// ---------------------------------------------------------------- compact (ui/layout.js)
+
+/** The survey card in the compact console: the phone card, in real px, at the left of the sky. */
+export function drawDiscoveryCardCompact(ctx, state, w, h, time) {
+  if (!state.card) return;
+  const ui = legacyUi(), C = compactLayout(w * ui, h * ui);
+  ctx.save();
+  ctx.scale(1 / ui, 1 / ui);
+  drawDiscoveryCardMobile(ctx, state, w * ui, h * ui, time, { box: C.card, closable: false });
+  ctx.restore();
+}
+
+/** A big find in the compact console: the vista and the words left of the survey log. */
+export function drawDiscoveryFeatureCompact(ctx, state, w, h, time) {
+  if (!state.card) return;
+  const ui = legacyUi(), C = compactLayout(w * ui, h * ui);
+  ctx.save();
+  ctx.scale(1 / ui, 1 / ui);
+  drawDiscoveryFeatureMobile(ctx, state, w * ui, h * ui, time, { box: C.feature, keys: true });
+  ctx.restore();
 }

@@ -4,7 +4,7 @@
 // and banked data streaming into the credits counter at the dock.
 import { COLORS, TYPE, label, labelWidth, text, roundRect, font } from './theme.js';
 import { hudAnchors, hudLayout } from './hud.js';
-import { isMobile, mobileLayout } from './layout.js';
+import { isMobile, isCompact, legacyUi, mobileLayout, compactLayout } from './layout.js';
 import { FLOAT_RISE, FLOAT_LAND } from '../sim/feedback.js';
 
 const TAU = Math.PI * 2;
@@ -54,13 +54,16 @@ function drawHeat(ctx, fb, w, h, time) {
   ctx.restore();
   if (heat > 0.35) {
     const msg = heat > 0.58 ? 'CORONA HEAT · HULL BURNING' : 'CORONA HEAT · STEER CLEAR';
-    const tw = labelWidth(ctx, msg, TYPE.caption + 1) + 32;
+    // Compact: 12 real px, in scaled units (k).
+    const k = isCompact() ? 12 / (TYPE.caption + 1) / legacyUi() : 1;
+    const size = (TYPE.caption + 1) * k;
+    const tw = labelWidth(ctx, msg, size) + 32 * k;
     const nav = hudLayout(w, h).nav;
     // Mobile: above the touch buttons, at the foot of the open sky.
     const sky = isMobile() ? mobileLayout(w, h).sky : null;
-    const x = sky ? w / 2 - tw / 2 : nav.x + nav.w / 2 - tw / 2, y = sky ? sky.y + sky.h - 40 : nav.y - 46;
-    alertPlate(ctx, x, y, tw, 30, COLORS.orange, 0.6 + 0.4 * Math.sin(time * 10));
-    label(ctx, msg, x + tw / 2, y + 20, COLORS.orange, TYPE.caption + 1, 'center');
+    const x = sky ? w / 2 - tw / 2 : nav.x + nav.w / 2 - tw / 2, y = sky ? sky.y + sky.h - 40 : nav.y - 16 * k - 30 * k;
+    alertPlate(ctx, x, y, tw, 30 * k, COLORS.orange, 0.6 + 0.4 * Math.sin(time * 10));
+    label(ctx, msg, x + tw / 2, y + 20 * k, COLORS.orange, size, 'center');
   }
 }
 
@@ -83,21 +86,35 @@ function alertPlate(ctx, x, y, w, h, color, pulse = 1) {
 }
 
 /** The discovery banner: a glowing plate with the headline, the find and, for rare ones, rays. */
+/** Set while the compact console's banner is drawn in real px (see drawBanner). */
+let bannerInRealPx = false;
+
 function drawBanner(ctx, fb, w, time, cardUp = false) {
   const b = fb.banner;
   if (!b || b.t < 0) return;
+  if (isCompact() && !bannerInRealPx) {
+    // Compact: the phone's banner in real px, over the open sky (under the card when one is up).
+    const ui = legacyUi();
+    ctx.save();
+    ctx.scale(1 / ui, 1 / ui);
+    bannerInRealPx = true;
+    drawBanner(ctx, fb, w * ui, time, cardUp);
+    bannerInRealPx = false;
+    ctx.restore();
+    return;
+  }
   const inK = ease(b.t / 0.35);
   const outK = b.t > b.max - 0.5 ? (b.max - b.t) / 0.5 : 1;
   const alpha = Math.max(0, Math.min(inK, outK));
   const { log } = hudLayout(w, 800);
-  const mobile = isMobile();
+  const compact = bannerInRealPx, mobile = isMobile() || compact;
   // (Sideways the card is 240 high, so a banner under it still ends above the screen's foot.)
   // Mobile: no wider than the phone (the text keeps its size), and clear of the survey card:
   // under it when upright, beside it when sideways.
-  const ML = mobile ? mobileLayout(w, 800) : null;
+  const ML = compact ? compactLayout(w, 480) : mobile ? mobileLayout(w, 800) : null;
   const under = mobile && cardUp;
-  const cx = under ? ML.card.x + ML.card.w / 2 : mobile ? w / 2 : (376 + log.x - 14) / 2;
-  const room = under ? ML.card.w : mobile ? w - 16 : Infinity;
+  const cx = under ? ML.card.x + ML.card.w / 2 : compact ? ML.sky.x + ML.sky.w / 2 : mobile ? w / 2 : (376 + log.x - 14) / 2;
+  const room = under ? ML.card.w : compact ? ML.sky.w : mobile ? w - 16 : Infinity;
   const bw = Math.min(b.rare ? 540 : 470, room), bh = b.rare ? 84 : 72;
   const y = (mobile ? (under ? ML.card.y + ML.card.h + 8 : ML.sky.y + 6) : 98) + (1 - inK) * -16;
   const x = cx - bw / 2;

@@ -14,13 +14,14 @@ import { dayOf, canDock, nearStation, depotInReach } from '../sim/voyage.js';
 import { DEPOT, RIFT } from '../config.js';
 import { rimDistance, riftPull } from '../sim/rift.js';
 import { estimateLeg } from '../sim/route.js';
-import { isMobile, logOpen, mobileLayout, worldTagBoxes } from './layout.js';
+import { isMobile, isCompact, legacyUi, logOpen, mobileLayout, compactLayout, toUnits, worldTagBoxes } from './layout.js';
 
 const CARD_W = 344;
 
 /** Every console box for a w x h screen: { top, log, radar, nav, card, cells }. */
 export function hudLayout(w, h) {
   if (isMobile()) return mobileHudLayout(w, h);
+  if (isCompact()) return compactHudLayout(w, h);
   const right = w - 316;
   const logH = Math.min(392, h - 340);
   const cells = {};
@@ -39,9 +40,18 @@ export function hudLayout(w, h) {
   };
 }
 
+/** The open sky between the console panels (scaled units), where the Moth is best seen. */
+export function openSky(w, h) {
+  const L = hudLayout(w, h);
+  if (L.sky) return L.sky;
+  const top = L.top.y + L.top.h;
+  return { x: 16, y: top, w: L.log.x - 32, h: L.nav.y - top };
+}
+
 /** Boxes world labels must stay clear of on the flight view. */
 export function hudOccluders(state, w, h) {
   if (isMobile()) return mobileOccluders(state, w, h);
+  if (isCompact()) return compactOccluders(state, w, h);
   const L = hudLayout(w, h);
   const list = [L.top, L.log, L.radar, L.nav];
   if (state.card) list.push({ ...L.card, h: 340 });
@@ -54,27 +64,31 @@ export function hudOccluders(state, w, h) {
 }
 
 /** Width of the chips effectChips would draw for these effects. */
-export function chipsWidth(ctx, fx) {
+export function chipsWidth(ctx, fx, { size = TYPE.caption, pad = 12, gap = 5 } = {}) {
   const strs = [];
   if (fx.fuel) strs.push(`${fx.fuel > 0 ? '+' : ''}${fx.fuel} FUEL`);
   if (fx.hull) strs.push(`${fx.hull > 0 ? '+' : ''}${fx.hull} HULL`);
   if (fx.data) strs.push(`+${formatNumber(fx.data)} DATA`);
-  ctx.font = font(TYPE.caption, 600);
-  return strs.reduce((sum, str) => sum + ctx.measureText(str).width + 12 + 5, strs.length ? -5 : 0);
+  ctx.font = font(size, 600);
+  return strs.reduce((sum, str) => sum + ctx.measureText(str).width + pad + gap, strs.length ? -gap : 0);
 }
 
-/** Small bordered chips for what a find did: +FUEL, ±HULL, +DATA. Returns the x after them. */
-export function effectChips(ctx, fx, x, y, alignRight = false) {
+/**
+ * Small bordered chips for what a find did: +FUEL, ±HULL, +DATA. Returns the x after them.
+ * The compact log asks for 11 px text with tighter padding.
+ */
+export function effectChips(ctx, fx, x, y, alignRight = false, { size = TYPE.caption, pad = 12, gap = 5 } = {}) {
   const chips = [];
   if (fx.fuel) chips.push([`${fx.fuel > 0 ? '+' : ''}${fx.fuel} FUEL`, COLORS.amber]);
   if (fx.hull) chips.push([`${fx.hull > 0 ? '+' : ''}${fx.hull} HULL`, fx.hull > 0 ? COLORS.green : COLORS.red]);
   if (fx.data) chips.push([`+${formatNumber(fx.data)} DATA`, COLORS.cyan]);
-  ctx.font = font(TYPE.caption, 600);
-  const widths = chips.map(([str]) => ctx.measureText(str).width + 12);
-  let cx = alignRight ? x - widths.reduce((a, b) => a + b + 5, -5) : x;
+  ctx.font = font(size, 600);
+  const widths = chips.map(([str]) => ctx.measureText(str).width + pad);
+  let cx = alignRight ? x - widths.reduce((a, b) => a + b + gap, -gap) : x;
+  const ch = size + 6;
   chips.forEach(([str, color], i) => {
     const cw = widths[i];
-    roundRect(ctx, cx, y - 11, cw, 16, 3);
+    roundRect(ctx, cx, y - ch + 5, cw, ch, 3);
     ctx.fillStyle = 'rgba(0,0,0,0.4)';
     ctx.fill();
     ctx.strokeStyle = color;
@@ -82,8 +96,8 @@ export function effectChips(ctx, fx, x, y, alignRight = false) {
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.globalAlpha = 1;
-    text(ctx, str, cx + 6, y + 1, { size: TYPE.caption, weight: 600, color });
-    cx += cw + 5;
+    text(ctx, str, cx + pad / 2, y + 1, { size, weight: 600, color });
+    cx += cw + gap;
   });
   return cx;
 }
@@ -91,8 +105,9 @@ export function effectChips(ctx, fx, x, y, alignRight = false) {
 /** Where each HUD counter sits, for floating numbers and data streams to fly into. */
 export function hudAnchors(w, h) {
   const { cells } = hudLayout(w, h);
-  if (isMobile()) {
-    const at = (c) => ({ x: c.x + 30, y: c.vy - 6 });
+  if (isMobile() || isCompact()) {
+    // (Compact cells are already in scaled units: hudLayout converts them.)
+    const at = (c) => ({ x: c.x + 30 * (isCompact() ? 1 / legacyUi() : 1), y: c.vy - 6 });
     return { data: at(cells.data), credits: at(cells.credits), fuel: at(cells.fuel), hull: at(cells.hull) };
   }
   return {
@@ -412,7 +427,7 @@ function drawWaypointArrow(ctx, state, camera, occluders, time) {
   const tint = home ? COLORS.amber : COLORS.cyan;
   const sx = (next.x - camera.x) * camera.zoom + w / 2;
   const sy = (next.y - camera.y) * camera.zoom + h / 2;
-  const sky = isMobile() ? L.sky : { x: 40, y: L.top.y + L.top.h + 40, w: L.log.x - 80, h: L.nav.y - (L.top.y + L.top.h) - 80 };
+  const sky = isMobile() ? L.sky : isCompact() ? compactSky(L) : { x: 40, y: L.top.y + L.top.h + 40, w: L.log.x - 80, h: L.nav.y - (L.top.y + L.top.h) - 80 };
   if (sx > sky.x && sx < sky.x + sky.w && sy > sky.y && sy < sky.y + sky.h) return;
   const cx = sky.x + sky.w / 2, cy = sky.y + sky.h / 2;
   const a = Math.atan2(sy - cy, sx - cx);
@@ -437,6 +452,7 @@ function drawWaypointArrow(ctx, state, camera, occluders, time) {
   const dist = Math.hypot(next.x - state.ship.x, next.y - state.ship.y);
   const name = `${home ? 'HOME · KESTREL' : next.name.toUpperCase()} · ${formatNumber(dist)}u`;
   if (isMobile()) return waypointPlateMobile(ctx, [name, home ? 'HOME · KESTREL' : next.name.toUpperCase()], tint, ex, ey, a, w, h, occluders.concat(worldTagBoxes));
+  if (isCompact()) return waypointPlateMobile(ctx, [name, home ? 'HOME · KESTREL' : next.name.toUpperCase()], tint, ex, ey, a, w, h, occluders, 1 / legacyUi());
   const lw = labelWidth(ctx, name, TYPE.caption) + 20;
   const px = Math.max(sky.x - 20, Math.min(sky.x + sky.w + 20 - lw, ex - Math.cos(a) * 30 - lw / 2));
   const py = Math.max(sky.y - 20, Math.min(sky.y + sky.h, ey - Math.sin(a) * 30 - 11));
@@ -449,6 +465,7 @@ function drawWaypointArrow(ctx, state, camera, occluders, time) {
 export function drawToast(ctx, state, w) {
   if (!state.toast) return;
   if (isMobile()) return drawToastMobile(ctx, state, w);
+  if (isCompact()) return drawToastCompact(ctx, state, w);
   const alpha = Math.min(1, state.toast.timer * 2);
   const tw = labelWidth(ctx, state.toast.text, TYPE.caption + 1) + 2 * PAD + 8;
   panel(ctx, (w - 316) / 2 + 8 - tw / 2, 168, tw, 38, { edge: state.toast.color, titleColor: state.toast.color, alpha, opaque: true });
@@ -461,6 +478,7 @@ export function drawToast(ctx, state, w) {
 export function drawHud(ctx, state, camera, time) {
   const w = camera.w, h = camera.h;
   if (isMobile()) return drawHudMobile(ctx, state, camera, time);
+  if (isCompact()) return drawHudCompact(ctx, state, camera, time);
   const L = hudLayout(w, h);
   drawCachePips(ctx, state, camera, { x: 22, y: L.top.y + L.top.h + 22, w: L.log.x - 44, h: L.nav.y - (L.top.y + L.top.h) - 44 }, time);
   drawWaypointArrow(ctx, state, camera, hudOccluders(state, w, h), time);
@@ -655,26 +673,189 @@ export { keycap };
  * right of it, clear of the console and of the world labels drawn this frame (the station's
  * plate among them). Failing every spot, the same again with the name alone; else no plate.
  */
-function waypointPlateMobile(ctx, texts, tint, ex, ey, a, w, h, avoid) {
-  const size = 12, ph = 24;
+function waypointPlateMobile(ctx, texts, tint, ex, ey, a, w, h, avoid, k = 1) {
+  const size = 12 * k, ph = 24 * k;
   for (const str of texts) {
-    const pw = labelWidth(ctx, str, size) + 20;
+    const pw = labelWidth(ctx, str, size) + 20 * k;
     const spots = [
-      [ex - Math.cos(a) * 34 - pw / 2, ey - Math.sin(a) * 34 - ph / 2],
-      [ex - pw / 2, ey - 22 - ph],
-      [ex - pw / 2, ey + 22],
-      [ex - 24 - pw, ey - ph / 2],
-      [ex + 24, ey - ph / 2],
+      [ex - Math.cos(a) * 34 * k - pw / 2, ey - Math.sin(a) * 34 * k - ph / 2],
+      [ex - pw / 2, ey - 22 * k - ph],
+      [ex - pw / 2, ey + 22 * k],
+      [ex - 24 * k - pw, ey - ph / 2],
+      [ex + 24 * k, ey - ph / 2],
     ];
     for (const [x0, y0] of spots) {
-      const box = { x: Math.max(8, Math.min(w - 8 - pw, x0)), y: Math.max(8, Math.min(h - 8 - ph, y0)), w: pw, h: ph };
+      const box = { x: Math.max(8 * k, Math.min(w - 8 * k - pw, x0)), y: Math.max(8 * k, Math.min(h - 8 * k - ph, y0)), w: pw, h: ph };
       // The plate must not sit on the arrow it belongs to.
       if (Math.abs(box.x + pw / 2 - ex) < pw / 2 + 4 && Math.abs(box.y + ph / 2 - ey) < ph / 2 + 4) continue;
       if (avoid.some((o) => overlaps(box, o))) continue;
       plate(ctx, box.x, box.y, pw, ph, tint);
-      label(ctx, str, box.x + pw / 2, box.y + 17, tint, size, 'center');
+      label(ctx, str, box.x + pw / 2, box.y + 17 * k, tint, size, 'center');
       return box;
     }
   }
   return null;
+}
+
+// ---------------------------------------------------------------- the compact console
+// A small landscape window (ui/layout.js compactLayout): the desktop console's parts in real
+// screen px, so the readouts, log rows, next-waypoint costs and radar captions are 11 px or more.
+// hudLayout() gives these boxes in the scaled units the world is drawn in; the panels themselves
+// are drawn after undoing the scale.
+
+function compactReal(w, h) {
+  const ui = legacyUi();
+  return compactLayout(w * ui, h * ui);
+}
+
+function compactHudLayout(w, h) {
+  const C = compactReal(w, h);
+  const cells = {};
+  for (const [key, c] of Object.entries(mobileCells(C))) {
+    const u = toUnits({ x: c.x, y: c.y, w: c.w, h: 40 });
+    cells[key] = { x: u.x, y: u.y, w: u.w, vy: toUnits({ x: 0, y: c.vy, w: 0, h: 0 }).y };
+  }
+  return { top: toUnits(C.top), log: toUnits(C.log), radar: toUnits(C.radar), nav: toUnits(C.nav), card: toUnits(C.card), sky: toUnits(C.sky), cells };
+}
+
+/** The open sky for arrows and cache pips: inside the sky box, clear of its edges. */
+function compactSky(L) {
+  const m = 24 / legacyUi();
+  return { x: L.sky.x + m, y: L.sky.y + m, w: L.sky.w - 2 * m, h: L.sky.h - 2 * m };
+}
+
+function compactOccluders(state, w, h) {
+  const L = compactHudLayout(w, h);
+  const list = [L.top, L.log, L.radar, L.nav];
+  if (state.card) list.push(L.card);
+  if (state.toast) list.push(toUnits({ x: 8, y: compactReal(w, h).toast.y - 4, w: w * legacyUi() - 16, h: 42 }));
+  const m = 6 / legacyUi();
+  return list.map((b) => ({ x: b.x - m, y: b.y - m, w: b.w + 2 * m, h: b.h + 2 * m }));
+}
+
+/** One survey-log row, 58 px: icon, find and day; the world; what it did, as chips. */
+function logRowCompact(ctx, entry, x, y, w) {
+  const rowH = 58;
+  roundRect(ctx, x, y, w, rowH, 4);
+  ctx.fillStyle = 'rgba(127,224,255,0.05)';
+  ctx.fill();
+  ctx.fillStyle = entry.color;
+  ctx.fillRect(x, y + 4, 2.5, rowH - 8);
+  drawFindIcon(ctx, entry.find, x + 16, y + 14, 15, entry.color);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x + 30, y, w - 30 - 40, rowH);
+  ctx.clip();
+  text(ctx, entry.title, x + 32, y + 19, { size: fitSize(ctx, entry.title, w - 74, 13.5), weight: 700, color: entry.color });
+  ctx.restore();
+  text(ctx, `D${String(entry.day).padStart(2, '0')}`, x + w - 8, y + 19, { size: 11, color: COLORS.dim, align: 'right' });
+  text(ctx, entry.world, x + 32, y + 34, { size: 11.5, color: COLORS.dim });
+  if (entry.fx.fuel || entry.fx.hull || entry.fx.data) {
+    // 11 px chips beside the icon; three may not fit there, and then they start under it.
+    const opts = { size: 11, pad: 9, gap: 4 };
+    const cx = chipsWidth(ctx, entry.fx, opts) <= w - 40 ? x + 32 : x + 8;
+    effectChips(ctx, entry.fx, cx, y + 50, false, opts);
+  }
+  return rowH;
+}
+
+function drawLogCompact(ctx, state, C) {
+  const b = C.log;
+  panel(ctx, b.x, b.y, b.w, b.h, { notch: 8, opaque: true });
+  label(ctx, `SURVEY LOG · ${state.stats.scans} WORLDS`, b.x + 10, b.y + 19, COLORS.cyan, 11.5);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(b.x + 1, b.y + 26, b.w - 2, b.h - 30);
+  ctx.clip();
+  let ey = b.y + 28;
+  const slide = state.fb ? state.fb.logSlide : 0;
+  state.log.forEach((entry, i) => {
+    if (ey + 58 > b.y + b.h - 6) return;
+    ctx.save();
+    if (i === 0 && slide > 0) {
+      ctx.globalAlpha = 1 - slide * 0.6;
+      ctx.translate(slide * 30, 0);
+    }
+    logRowCompact(ctx, entry, b.x + 8, ey, b.w - 16);
+    ctx.restore();
+    ey += 58 + 5;
+  });
+  ctx.restore();
+}
+
+function drawRadarCompact(ctx, state, C, time) {
+  const r = C.radar;
+  panel(ctx, r.x, r.y, r.w, r.h, { notch: 8, opaque: true });
+  label(ctx, 'SENSOR SWEEP', r.x + 10, r.y + 18, COLORS.cyan, 11);
+  label(ctx, '6000u', r.x + r.w - 10, r.y + 18, COLORS.dim, 11, 'right');
+  const rad = (Math.min(r.w, r.h - 24) - 12) / 2;
+  drawRadarBowl(ctx, state, r.x + r.w / 2, r.y + 24 + (r.h - 24) / 2, rad, time, 6);
+}
+
+/** Next waypoint (or the way home) with its costs on top; what to do now, as keycaps, below. */
+function drawNavCompact(ctx, state, C) {
+  const n = C.nav;
+  panel(ctx, n.x, n.y, n.w, n.h, { notch: 8, opaque: true });
+  const home = !state.route.length;
+  const next = home ? state.sector.station : state.sector.byId.get(state.route[0]);
+  const leg = estimateLeg(state.ship, next);
+  const short = home && state.ship.fuel < leg.fuel * 1.25 + 4;
+  const tone = short ? COLORS.red : home ? COLORS.amber : next.hidden ? COLORS.magenta : COLORS.cyan;
+  const y1 = n.y + 23;
+  label(ctx, home ? 'HOME' : 'NEXT', n.x + 12, y1, home ? tone : COLORS.cyan, 11.5);
+  // Costs from the right edge in: each value with its unit.
+  let rx = n.x + n.w - 12;
+  for (const [value, unit] of [[leg.days.toFixed(1), 'DAYS'], [`${Math.ceil(leg.fuel)}`, 'FUEL'], [`${formatNumber(leg.dist)}u`, 'DIST']]) {
+    const uw = labelWidth(ctx, unit, 11);
+    label(ctx, unit, rx - uw, y1, COLORS.dim, 11);
+    text(ctx, value, rx - uw - 5, y1, { size: 14, weight: 700, color: tone, align: 'right' });
+    ctx.font = font(14, 700);
+    rx -= uw + 5 + ctx.measureText(value).width + 14;
+  }
+  const name = home ? (short ? 'Turn back now' : 'Kestrel') : next.name;
+  const nx = n.x + 58;
+  text(ctx, name, nx, y1, { size: fitSize(ctx, name, rx - nx - 4, 14), weight: 700, color: short ? COLORS.red : next.hidden ? COLORS.magenta : COLORS.ink });
+  const act = currentAction(state);
+  const y2 = n.y + 47;
+  let x = n.x + 12;
+  if (act.status) {
+    const size = fitSize(ctx, act.status, n.w - 24, 11.5, 700);
+    label(ctx, act.status, x, y2, act.color, size);
+    x += labelWidth(ctx, act.status, size) + 14;
+  }
+  for (const [key, what] of act.keys) {
+    if (x + labelWidth(ctx, what, 11) + 34 > n.x + n.w - 8) break;
+    x = keyHint(ctx, key, what, x, y2, { size: 11 });
+  }
+}
+
+function drawToastCompact(ctx, state, w) {
+  const ui = legacyUi(), C = compactLayout(w * ui, 800);
+  ctx.save();
+  ctx.scale(1 / ui, 1 / ui);
+  const alpha = Math.min(1, state.toast.timer * 2);
+  const size = fitSize(ctx, state.toast.text, C.sky.w - 32, 13);
+  ctx.font = font(size, 700);
+  const tw = Math.min(C.sky.w, ctx.measureText(state.toast.text).width + 28);
+  const x = C.toast.cx - tw / 2;
+  panel(ctx, x, C.toast.y, tw, 34, { notch: 6, edge: state.toast.color, alpha, opaque: true });
+  ctx.globalAlpha = alpha;
+  text(ctx, state.toast.text, x + tw / 2, C.toast.y + 22, { size, weight: 700, color: state.toast.color, align: 'center' });
+  ctx.restore();
+}
+
+function drawHudCompact(ctx, state, camera, time) {
+  const w = camera.w, h = camera.h, ui = legacyUi();
+  const L = compactHudLayout(w, h);
+  drawCachePips(ctx, state, camera, compactSky(L), time);
+  drawWaypointArrow(ctx, state, camera, hudOccluders(state, w, h), time);
+  const C = compactReal(w, h);
+  ctx.save();
+  ctx.scale(1 / ui, 1 / ui);
+  drawTopBarMobile(ctx, state, C, mobileCells(C));
+  drawLogCompact(ctx, state, C);
+  drawRadarCompact(ctx, state, C, time);
+  drawNavCompact(ctx, state, C);
+  ctx.restore();
+  if (state.toast) drawToastCompact(ctx, state, w);
 }

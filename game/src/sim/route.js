@@ -5,9 +5,13 @@ import { SHIP, CLOCK } from '../config.js';
 /** Cruise speed the estimate assumes: a sensible burn, not a reckless one. */
 const CRUISE = 430;
 
-/** Estimated { dist, fuel, days } for one leg between two points. */
+/**
+ * Estimated { dist, fuel, days } for one leg between two points. A leg of no length costs
+ * nothing (the burn model below would divide 0 by 0 for it).
+ */
 export function estimateLeg(from, to) {
   const dist = Math.hypot(to.x - from.x, to.y - from.y);
+  if (!(dist > 0)) return { dist: 0, fuel: 0, days: 0 };
   const cruise = Math.min(CRUISE, Math.sqrt(dist * SHIP.thrust * 0.5));
   const burnUp = cruise / SHIP.thrust;
   const burnDown = cruise / SHIP.retro;
@@ -23,10 +27,12 @@ export function estimateLeg(from, to) {
 export function planRoute(state) {
   const legs = [];
   let from = state.ship;
-  let fuel = 0, days = 0;
+  let fuel = 0, days = 0, last = null;
   for (const id of state.route) {
     const to = state.sector.byId.get(id);
-    if (!to) continue;
+    // The same waypoint twice in a row is one stop, not a leg to itself.
+    if (!to || id === last) continue;
+    last = id;
     const leg = estimateLeg(from, to);
     fuel += leg.fuel;
     days += leg.days + (to.scanned || to.id === 'station' || to.stock !== undefined ? 0 : CLOCK.scanDays);

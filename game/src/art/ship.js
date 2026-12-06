@@ -2,23 +2,39 @@
 // an ivory hull, feathered antenna masts and the amber scan-lantern at the nose. Twin engine
 // plumes flicker when it burns and its wake trails behind as it drifts.
 
-/** Draw the fading wake: hot (burning) stretches glow amber, coasting stretches cool blue. */
+/**
+ * Draw the fading wake as a ribbon: a soft glow under a bright core, hot (burning) stretches
+ * amber and coasting stretches cool blue, wider where the Moth was moving faster. It never
+ * thins below a couple of screen px, so the curve of a drift reads in any flight picture.
+ */
 export function drawTrail(ctx, trail, toScreen, zoom) {
   if (trail.length < 2) return;
   const last = trail[trail.length - 1].t;
   ctx.save();
   ctx.lineCap = 'round';
-  for (let i = 1; i < trail.length; i += 1) {
-    const a = trail[i - 1], b = trail[i];
-    const age = (last - b.t) / 3.2;
-    const alpha = Math.max(0, 1 - age);
-    const p = toScreen(a.x, a.y), q = toScreen(b.x, b.y);
-    ctx.strokeStyle = b.hot ? `rgba(255,190,110,${alpha * 0.75})` : `rgba(120,200,255,${alpha * 0.45})`;
-    ctx.lineWidth = (b.hot ? 5 : 3) * zoom * (0.4 + alpha * 0.6);
-    ctx.beginPath();
-    ctx.moveTo(p.x, p.y);
-    ctx.lineTo(q.x, q.y);
-    ctx.stroke();
+  for (const pass of ['glow', 'core']) {
+    if (pass === 'glow') ctx.globalCompositeOperation = 'lighter';
+    else ctx.globalCompositeOperation = 'source-over';
+    for (let i = 1; i < trail.length; i += 1) {
+      const a = trail[i - 1], b = trail[i];
+      const alpha = Math.max(0, 1 - (last - b.t) / 3.2);
+      if (alpha <= 0) continue;
+      const dt = Math.max(1e-3, b.t - a.t);
+      const pace = Math.min(1, Math.hypot(b.x - a.x, b.y - a.y) / dt / 420);
+      const p = toScreen(a.x, a.y), q = toScreen(b.x, b.y);
+      const core = Math.max(2, (b.hot ? 6 : 3.5) * (0.7 + 0.6 * pace) * zoom) * (0.35 + alpha * 0.65);
+      if (pass === 'glow') {
+        ctx.strokeStyle = b.hot ? `rgba(255,150,70,${alpha * 0.22})` : `rgba(110,190,255,${alpha * 0.14})`;
+        ctx.lineWidth = core * 3.2;
+      } else {
+        ctx.strokeStyle = b.hot ? `rgba(255,200,120,${alpha * 0.85})` : `rgba(130,205,255,${alpha * 0.55})`;
+        ctx.lineWidth = core;
+      }
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(q.x, q.y);
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }
@@ -107,29 +123,40 @@ export function drawShip(ctx, ship, x, y, scale, time) {
   ctx.translate(x, y);
   ctx.rotate(ship.angle);
   ctx.scale(scale, scale);
-  // Engine plumes.
+  // Engine plumes: longer and wider the faster the Moth is going, with a soft outer flame.
   if (ship.thrusting) {
+    const pace = Math.min(1, Math.hypot(ship.vx, ship.vy) / 450);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const side of [-1, 1]) {
       const flick = 1 + 0.25 * Math.sin(time * 60 + side * 2) + 0.15 * Math.sin(time * 37);
-      const len = 64 * flick;
+      const len = (52 + 88 * pace) * flick, half = 7 + 4 * pace;
+      const outer = ctx.createLinearGradient(-20, 0, -20 - len * 1.5, 0);
+      outer.addColorStop(0, 'rgba(255,170,90,0.45)');
+      outer.addColorStop(1, 'rgba(255,80,40,0)');
+      ctx.fillStyle = outer;
+      ctx.beginPath();
+      ctx.moveTo(-18, 6 * side - half * 0.9);
+      ctx.quadraticCurveTo(-20 - len * 0.5, 6 * side - half * 1.6, -20 - len * 1.5, 6 * side);
+      ctx.quadraticCurveTo(-20 - len * 0.5, 6 * side + half * 1.6, -18, 6 * side + half * 0.9);
+      ctx.fill();
       const g = ctx.createLinearGradient(-20, 0, -20 - len, 0);
       g.addColorStop(0, 'rgba(255,255,240,0.95)');
-      g.addColorStop(0.25, 'rgba(255,200,110,0.8)');
+      g.addColorStop(0.25, 'rgba(255,200,110,0.85)');
       g.addColorStop(1, 'rgba(255,90,40,0)');
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.moveTo(-18, 6 * side - 4.5);
-      ctx.quadraticCurveTo(-20 - len * 0.4, 6 * side - 8, -20 - len, 6 * side);
-      ctx.quadraticCurveTo(-20 - len * 0.4, 6 * side + 8, -18, 6 * side + 4.5);
+      ctx.quadraticCurveTo(-20 - len * 0.4, 6 * side - half, -20 - len, 6 * side);
+      ctx.quadraticCurveTo(-20 - len * 0.4, 6 * side + half, -18, 6 * side + 4.5);
       ctx.fill();
     }
-    const bloom = ctx.createRadialGradient(-26, 0, 0, -26, 0, 42);
+    const br = 42 + 22 * pace;
+    const bloom = ctx.createRadialGradient(-26, 0, 0, -26, 0, br);
     bloom.addColorStop(0, 'rgba(255,210,130,0.75)');
     bloom.addColorStop(1, 'rgba(255,150,80,0)');
     ctx.fillStyle = bloom;
-    ctx.fillRect(-70, -42, 88, 84);
+    ctx.fillRect(-26 - br, -br, br * 2, br * 2);
     ctx.restore();
   }
   // Silhouette halo so the ship reads against any sky.

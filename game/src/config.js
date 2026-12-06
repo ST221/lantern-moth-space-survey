@@ -63,6 +63,8 @@ export const STATION = {
 export const RING_VALUE = [1, 1.8, 2.9, 4.0, 5.4];
 
 export const FLIGHT_ZOOM = 0.95;
+/** The flight view this much closer in the compact layout (ui/layout.js: a small landscape window). */
+export const COMPACT_ZOOM = 1.35;
 /** Screen px the flight view is shifted right so the ship sits in the open sky left of the log and radar. */
 export const FLIGHT_LEAN = 160;
 /** The same while a survey card fills the left of the screen too: the open sky is nearly centred. */

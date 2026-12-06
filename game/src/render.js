@@ -4,8 +4,8 @@ import { drawFlightScene } from './art/scene.js';
 import { drawHud, hudOccluders } from './ui/hud.js';
 import { drawFeedbackOverlay, drawWarp } from './ui/feedbackOverlay.js';
 import { vignette } from './ui/theme.js';
-import { drawDiscoveryCard, drawDiscoveryFeature, drawDiscoveryCardMobile, drawDiscoveryFeatureMobile } from './ui/discoveryCard.js';
-import { isMobile, legacyUi } from './ui/layout.js';
+import { drawDiscoveryCard, drawDiscoveryFeature, drawDiscoveryCardMobile, drawDiscoveryFeatureMobile, drawDiscoveryCardCompact, drawDiscoveryFeatureCompact } from './ui/discoveryCard.js';
+import { isMobile, isCompact, legacyUi } from './ui/layout.js';
 import { touchLayout, drawMenuSheet, menuInfo } from './ui/touch.js';
 import { drawStarMap } from './ui/starmap.js';
 import { drawSummary } from './ui/summary.js';
@@ -54,10 +54,18 @@ export function drawFrame(ctx, game) {
       // The Rift tunnel rushes past behind the console.
       if (state.fb) drawWarp(ctx, state.fb, w, h, shipAt, time);
       drawHud(ctx, state, camera, time);
-      if (game.screen !== SCREEN.FEATURE) drawDiscoveryCard(ctx, state, 16, 92, time);
+      // Compact (a small landscape window): the card and a big find's panel in real px.
+      const compact = isCompact();
+      if (game.screen !== SCREEN.FEATURE) {
+        if (compact) drawDiscoveryCardCompact(ctx, state, w, h, time);
+        else drawDiscoveryCard(ctx, state, 16, 92, time);
+      }
       if (game.screen === SCREEN.DOCKED) drawDockPanel(ctx, state, w, h);
       drawFeedbackOverlay(ctx, state, w, h, time, shipAt, game.screen !== SCREEN.FEATURE);
-      if (game.screen === SCREEN.FEATURE) drawDiscoveryFeature(ctx, state, w, h, time);
+      if (game.screen === SCREEN.FEATURE) {
+        if (compact) drawDiscoveryFeatureCompact(ctx, state, w, h, time);
+        else drawDiscoveryFeature(ctx, state, w, h, time);
+      }
       if (game.screen === SCREEN.PAUSED) drawPause(ctx, w, h, !!game.muted);
     }
   }

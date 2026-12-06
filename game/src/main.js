@@ -2,9 +2,51 @@
 // and the renderer paints the current screen: title, flight, star map, dock, discovery,
 // pause or the voyage report.
 //
-// ?seed=N fixes the sector. ?shot=voyage|map|discovery|report (with &seed=N) stages that scene
-// with the real rules instead of running the loop, paints it and sets window.__shotReady.
-import { STEP, FLIGHT_ZOOM, FLIGHT_LEAN, FLIGHT_LEAN_CARD, SHIP, CLOCK, STATION } from './config.js';
+// ?seed=N fixes the sector. ?shot=cover|voyage|scan|map|discovery|report (with &seed=N) stages that
+// scene with the real rules instead of running the loop, paints it and sets window.__shotReady.
+//
+// Module map (one job each; sim/ never draws, art/ and ui/ never change the rules):
+//   main.js            boot, the fixed-step loop, commands per screen
+//   config.js          every tuning number: ship, clock, scan, rings, prices, caches, Rift
+//   random.js          seeded randomness and value noise
+//   input.js           keyboard, mouse and touch into controls and commands
+//   audio.js           Web Audio sound and the score, synthesised (no files)
+//   store.js           best score, last sector and mute between visits
+//   render.js          one frame of the current screen
+//   shots.js           the ?shot= screenshot scenes, flown by the autopilot under the real rules
+//   sim/voyage.js      one voyage: steps the rules, the clock, data, docking and banking, the end
+//   sim/ship.js        thrust, retro, turning, drift, star pull, collisions
+//   sim/sector.js      the Reach from a seed: systems in five value rings, belts, depots
+//   sim/scanner.js     charting in sensor range and holding a sweep on a world
+//   sim/discoveries.js what a sweep can find and what each find does to fuel, hull and data
+//   sim/route.js       each plotted leg's distance, fuel and days
+//   sim/caches.js      salvage drifts: fuel cells, hull patches, data shards, chains
+//   sim/rift.js        the Rift at the rim that throws the Moth across the Reach
+//   sim/feedback.js    game-feel timers: shake, banners, floating gains, banking stream
+//   sim/particles.js   exhaust, retro puffs and sparks
+//   sim/autopilot.js   the steady pilot for the title demo and the screenshot scenes
+//   sim/names.js       names for stars, worlds and wrecks
+//   art/scene.js       the flight view through the camera, world labels, the scan sweep
+//   art/ship.js        the Lantern Moth, its engine plumes and its wake
+//   art/planets.js     procedural planet portraits
+//   art/stars.js       suns: halo, corona, core, and the exotic styles
+//   art/vista.js       the probe's surface picture for each find
+//   art/backdrop.js    parallax sky and painted nebula
+//   art/nebula.js      nebula clouds round their systems
+//   art/structures.js  Kestrel Waystation, fuel depots, belt rocks
+//   art/caches.js      cache beacons, pickup pops, edge pips
+//   art/effects.js     world-space effects: lit worlds, flares, data streams
+//   ui/layout.js       which console layout a screen gets: desktop, compact or mobile
+//   ui/hud.js          the flight console: readouts, survey log, radar, next waypoint and keys
+//   ui/discoveryCard.js the survey card and the big-find panel
+//   ui/feedbackOverlay.js banners, floating gains, impact and heat over the console
+//   ui/starmap.js      the star map: value rings, charted worlds, route plan with costs
+//   ui/screens.js      title, dock menu and pause
+//   ui/summary.js      the voyage report, score and rank
+//   ui/theme.js        type scale, palette, panels, gauges, keycaps
+//   ui/icons.js        glyphs for each kind of find
+//   ui/touch.js        on-screen touch controls for phones
+import { STEP, FLIGHT_ZOOM, COMPACT_ZOOM, FLIGHT_LEAN, FLIGHT_LEAN_CARD, SHIP, CLOCK, STATION } from './config.js';
 import { createVoyage, stepVoyage, dock, undock, buyFuel, buyHull, endVoyage, EV_SCAN_DONE, EV_HIT, EV_OVER, EV_CHARTED, EV_CACHE, EV_RESERVE, EV_DEPOT, EV_RIFT, EV_JUMP } from './sim/voyage.js';
 import { startScan, scanBlocker } from './sim/scanner.js';
 import { toggleWaypoint } from './sim/route.js';
@@ -50,8 +92,8 @@ function resize() {
   // than panels and text spilling off: the UI is laid out for at least MIN_W x MIN_H. A phone
   // (under 700 px wide, or a layout that would shrink below 0.6) gets the mobile layout instead,
   // drawn in real screen pixels (ui/layout.js).
-  const { mobile, legacyUi } = wantsMobile(vw, vh);
-  setLayoutMode(mobile, legacyUi);
+  const { mobile, legacyUi, compact } = wantsMobile(vw, vh);
+  setLayoutMode(mobile, legacyUi, compact);
   const ui = mobile ? 1 : Math.min(1, vw / MIN_W, vh / MIN_H);
   const w = vw / ui, h = vh / ui;
   canvas.width = Math.round(vw * dpr);
@@ -67,6 +109,8 @@ function resize() {
   if (vh > vw * 1.2) game.camera.baseZoom *= 1.5;
   // Mobile: about as much of the Reach in view as the scaled console showed, at real size.
   if (mobile) game.camera.baseZoom = Math.min(vw, vh) / 820;
+  // Compact (a small landscape window): fly closer, so the Moth and the worlds read at that size.
+  if (compact) game.camera.baseZoom *= COMPACT_ZOOM;
   game.camera.zoom = game.camera.baseZoom;
 }
 

@@ -1,6 +1,6 @@
 [
-  { "name": "1-voyage.jpg", "query": "?shot=voyage&seed=50&scans=4", "wait": 6000 },
-  { "name": "2-starmap.jpg", "query": "?shot=map&seed=3", "wait": 4000 },
-  { "name": "3-discovery.jpg", "query": "?shot=discovery&seed=3", "wait": 4000 },
-  { "name": "4-report.jpg", "query": "?shot=report&seed=3", "wait": 6000 }
+  { "name": "1-cover.jpg", "query": "?shot=cover&seed=50&scans=4", "size": "768x480", "dpr": 1.6666667, "wait": 6000 },
+  { "name": "2-scan.jpg", "query": "?shot=scan&seed=50&scans=4", "size": "768x480", "dpr": 1.6666667, "wait": 6000 },
+  { "name": "3-starmap.jpg", "query": "?shot=map&seed=3", "size": "768x480", "dpr": 1.6666667, "wait": 4000 },
+  { "name": "4-discovery.jpg", "query": "?shot=discovery&seed=3", "size": "768x480", "dpr": 1.6666667, "wait": 4000 }
 ]

@@ -14,14 +14,18 @@ import { drawBackdrop } from '../art/backdrop.js';
 import { planRoute, estimateLeg } from '../sim/route.js';
 import { dayOf } from '../sim/voyage.js';
 import { CLOCK } from '../config.js';
-import { isMobile, mapView, mobileMapLayout } from './layout.js';
+import { isMobile, isCompact, legacyUi, mapView, mobileMapLayout } from './layout.js';
 
 const PANEL_W = 330;
+/** Compact (a small landscape window): the route panel's width in real screen px. */
+const COMPACT_PANEL = 252;
+/** The route panel's width in the units the map is drawn in. */
+const panelWidth = () => (isCompact() ? (COMPACT_PANEL + 14) / legacyUi() : PANEL_W);
 const RING_EDGES = [1300, 2900, 4800, 6900, 9100];
 
 export function mapTransform(w, h) {
   if (isMobile()) return mobileMapTransform(w, h);
-  const areaW = w - PANEL_W - 40, areaH = h - 40;
+  const areaW = w - panelWidth() - 40, areaH = h - 40;
   const scale = Math.min(areaW / (RIFT.edge * 2), areaH / (RIFT.edge * 2 * 0.72)) * 0.99;
   const ox = 20 + areaW / 2, oy = 20 + areaH / 2;
   return {
@@ -120,9 +124,10 @@ export function createLabeler(ctx, bounds = null) {
   };
 }
 
-function drawRingLabels(labels, t, fs = 1) {
+function drawRingLabels(labels, t, fs = 1, short = false) {
   const c = t.toMap(0, 0);
-  const names = RING_VALUE.map((v, i) => `${['INNER RING', 'MIDDLE RING', 'OUTER RING', 'DEEP RING', 'THE RIM'][i]} ×${v}`);
+  // Compact: the multiplier alone, so each ring keeps its value on the map at a readable size.
+  const names = RING_VALUE.map((v, i) => (short ? `×${v}` : `${['INNER RING', 'MIDDLE RING', 'OUTER RING', 'DEEP RING', 'THE RIM'][i]} ×${v}`));
   RING_EDGES.forEach((edge, i) => {
     const ry = edge * t.scale * 0.72;
     const rx = edge * t.scale;
@@ -143,7 +148,10 @@ function drawRingLabels(labels, t, fs = 1) {
 export function drawStarMap(ctx, state, w, h, time, hover, backdrop) {
   const t = mapTransform(w, h);
   // Mobile: names and marks 1.4x (planet names 11 px), the map clipped to its own area.
-  const mobile = isMobile(), fs = mobile ? 1.4 : 1, M = mobile ? mobileMapLayout(w, h) : null;
+  // Compact: the smallest name (8 units) is 11 real px; marks grow with it.
+  const compact = isCompact(), ui = legacyUi();
+  const mobile = isMobile(), fs = mobile ? 1.4 : compact ? 11 / (8 * ui) : 1, M = mobile ? mobileMapLayout(w, h) : null;
+  const mk = compact ? 1.6 : 1;
   drawBackdrop(ctx, backdrop, state.ship.x * 0.1, state.ship.y * 0.1, w, h, 0.55);
   ctx.fillStyle = 'rgba(3,8,16,0.45)';
   ctx.fillRect(0, 0, w, h);
@@ -169,7 +177,7 @@ export function drawStarMap(ctx, state, w, h, time, hover, backdrop) {
     ctx.stroke();
   }
   drawRings(ctx, t, time);
-  if (!mobile) {
+  if (!mobile && !compact) {
     label(ctx, 'STAR MAP · THE VEIL REACH', 36, 46, COLORS.cyan, 14);
     label(ctx, 'FURTHER RINGS PAY MORE PER FIND', 36, 64, COLORS.dim, 10);
   }
@@ -202,12 +210,13 @@ export function drawStarMap(ctx, state, w, h, time, hover, backdrop) {
   ctx.fill();
   ctx.stroke();
   ctx.restore();
-  if (!mobile) label(ctx, 'SENSOR RANGE', sp.x - reach * 0.7 - 4, sp.y + reach * 0.7 + 12, 'rgba(255,207,107,0.7)', 8, 'right');
+  if (!mobile && !compact) label(ctx, 'SENSOR RANGE', sp.x - reach * 0.7 - 4, sp.y + reach * 0.7 + 12, 'rgba(255,207,107,0.7)', 8, 'right');
 
   // Plotted route: worked out first so labels keep clear of it, drawn last so it sits on top.
   const plan = planRoute(state);
-  const labels = createLabeler(ctx, mobile ? { x: M.area.x + 4, y: M.area.y + 4, w: M.area.w - 8, h: M.area.h - 8 } : { x: 8, y: 8, w: w - PANEL_W - 36, h: h - 16 });
-  if (!mobile) labels.reserve(20, 24, 300, 50);
+  const labels = createLabeler(ctx, mobile ? { x: M.area.x + 4, y: M.area.y + 4, w: M.area.w - 8, h: M.area.h - 8 } : { x: 8, y: 8, w: w - panelWidth() - 36, h: h - 16 });
+  if (compact) labels.reserve(0, 0, 330 / ui, 52 / ui);
+  else if (!mobile) labels.reserve(20, 24, 300, 50);
   else {
     // The BACK / CLEAR touch buttons at the bottom-left (ui/touch.js).
     const b = Math.max(26, Math.min(40, Math.min(w, h) * 0.085));
@@ -272,7 +281,8 @@ export function drawStarMap(ctx, state, w, h, time, hover, backdrop) {
       continue;
     }
     const star = state.sector.byId.get(planet.star);
-    const size = Math.min(9 * (mobile ? 1.25 : 1), Math.max(5.5 * (mobile ? 1.25 : 1), planet.r * t.scale * 2.6));
+    const grow = mobile ? 1.25 : compact ? 1.5 : 1;
+    const size = Math.min(9 * grow, Math.max(5.5 * grow, planet.r * t.scale * 2.6));
     sizes.set(planet.id, size);
     drawPlanet(ctx, planet, p.x, p.y, size, Math.atan2(star.y - planet.y, star.x - planet.x));
     labels.reserve(p.x - size, p.y - size, size * 2, size * 2);
@@ -281,7 +291,7 @@ export function drawStarMap(ctx, state, w, h, time, hover, backdrop) {
       labels.reserve(p.x + size, p.y - size - 5, 10, 10);
     }
   }
-  drawStation(ctx, st.x, st.y, 7, time, false);
+  drawStation(ctx, st.x, st.y, 7 * mk, time, false);
   labels.place('LANTERN MOTH', sp.x, sp.y + 24 * fs, COLORS.amber, 9 * fs);
   labels.place('KESTREL', st.x, st.y + 22 * fs, COLORS.amber, 9 * fs);
   for (const planet of worlds.filter((p) => p.hidden)) {
@@ -306,9 +316,9 @@ export function drawStarMap(ctx, state, w, h, time, hover, backdrop) {
       if (!labels.place(planet.name.toUpperCase(), p.x + size + 6, p.y + 4 * fs, color, 8 * fs, 'left')) labels.place(planet.name.toUpperCase(), p.x - size - 6, p.y + 4 * fs, color, 8 * fs, 'right');
     }
   }
-  drawRingLabels(labels, t, fs);
+  drawRingLabels(labels, t, fs, compact);
   // Mobile: the sensor ring's name only where it is clear of world names.
-  if (mobile) labels.place('SENSOR RANGE', sp.x - reach * 0.7 - 4, sp.y + reach * 0.7 + 12 * fs, 'rgba(255,207,107,0.7)', 8 * fs, 'right', false);
+  if (mobile || compact) labels.place('SENSOR RANGE', sp.x - reach * 0.7 - 4, sp.y + reach * 0.7 + 12 * fs, 'rgba(255,207,107,0.7)', 8 * fs, 'right', false);
 
   ctx.save();
   legsOnMap.forEach(({ leg, from: a, to, tag, tw, mx, my, roomy }, i) => {
@@ -324,9 +334,9 @@ export function drawStarMap(ctx, state, w, h, time, hover, backdrop) {
     ctx.setLineDash([]);
     ctx.fillStyle = bad ? COLORS.red : COLORS.cyan;
     ctx.beginPath();
-    ctx.arc(to.x, to.y, 9, 0, Math.PI * 2);
+    ctx.arc(to.x, to.y, 9 * mk, 0, Math.PI * 2);
     ctx.fill();
-    text(ctx, String(i + 1), to.x, to.y + 4, { size: 11, weight: 700, color: '#06101a', align: 'center' });
+    text(ctx, String(i + 1), to.x, to.y + 4 * mk, { size: 11 * mk, weight: 700, color: '#06101a', align: 'center' });
   });
   // Leg costs go on top of every line.
   legsOnMap.forEach(({ leg, tag, tw, mx, my, roomy }) => {
@@ -336,7 +346,7 @@ export function drawStarMap(ctx, state, w, h, time, hover, backdrop) {
     text(ctx, tag, mx, my + 3 * fs, { size: 10 * fs, weight: 600, color: bad ? COLORS.red : COLORS.cyan, align: 'center' });
   });
   ctx.restore();
-  drawShipIcon(ctx, sp.x, sp.y, state.ship.angle, 10);
+  drawShipIcon(ctx, sp.x, sp.y, state.ship.angle, 10 * mk);
   labels.flush();
 
   if (hover) {
@@ -344,8 +354,15 @@ export function drawStarMap(ctx, state, w, h, time, hover, backdrop) {
     ctx.strokeStyle = COLORS.amber;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, 16, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, 16 * mk, 0, Math.PI * 2);
     ctx.stroke();
+  }
+  if (compact) {
+    ctx.save();
+    ctx.scale(1 / ui, 1 / ui);
+    drawCompactMapChrome(ctx, state, plan, w * ui, h * ui, hover);
+    ctx.restore();
+    return;
   }
   if (mobile) {
     ctx.restore();
@@ -502,4 +519,82 @@ function drawMobileMapChrome(ctx, state, plan, w, h, M) {
   const hx = M.wide ? r.x + 12 : 176, hy = M.wide ? r.y + r.h - 62 : h - 66;
   lines.forEach((l, i) => label(ctx, l, hx, hy + i * 18, COLORS.dim, 11));
   label(ctx, charted, hx, hy + 40, COLORS.cyan, 11);
+}
+
+// ---------------------------------------------------------------- compact (ui/layout.js)
+
+/**
+ * The compact map's words, in real px: the title and what each ring pays over the map, and the
+ * route panel at the right with every leg's distance, fuel and days, what is left after it, the
+ * world under the pointer and the controls.
+ */
+function drawCompactMapChrome(ctx, state, plan, W, H, hover) {
+  // Title and the ring values (the rings themselves are on the map).
+  text(ctx, 'STAR MAP · THE VEIL REACH', 14, 22, { size: 13, weight: 800, color: COLORS.cyan });
+  label(ctx, 'FURTHER OUT PAYS MORE', 14, 41, COLORS.dim, 11);
+  let lx = 14 + labelWidth(ctx, 'FURTHER OUT PAYS MORE', 11) + 12;
+  RING_VALUE.forEach((v, i) => {
+    const str = `×${v}`;
+    text(ctx, str, lx, 41, { size: 12, weight: 800, color: i === 4 ? COLORS.magenta : i >= 2 ? COLORS.amber : COLORS.cyan });
+    ctx.font = font(12, 800);
+    lx += ctx.measureText(str).width + 9;
+  });
+
+  const pw = COMPACT_PANEL, x = W - pw - 8, y = 8, ph = H - 16;
+  panel(ctx, x, y, pw, ph, { notch: 8, opaque: true });
+  label(ctx, 'ROUTE PLAN', x + 12, y + 21, COLORS.cyan, 12);
+  text(ctx, `DAY ${dayOf(state)} · FUEL ${Math.round(state.ship.fuel)} · HULL ${Math.round(state.ship.hull)}%`, x + 12, y + 40, { size: 11.5, weight: 600, color: COLORS.dim });
+  let ty = y + 64;
+  if (!plan.legs.length) {
+    text(ctx, 'Click charted worlds to plot a course.', x + 12, ty, { size: 12, color: COLORS.ink });
+    ty += 26;
+  }
+  const room = Math.max(1, Math.floor((H - 8 - 70 - 140 - ty) / 42) + 1);
+  plan.legs.slice(0, room).forEach((leg, i) => {
+    const bad = leg.fuelAfter < 0 || leg.dayAfter > CLOCK.voyageDays;
+    ctx.fillStyle = 'rgba(127,224,255,0.06)';
+    ctx.fillRect(x + 8, ty - 15, pw - 16, 38);
+    text(ctx, `${i + 1}`, x + 20, ty + 3, { size: 15, weight: 800, color: bad ? COLORS.red : COLORS.cyan, align: 'center' });
+    const what = leg.to.id === 'station' ? 'bank · refuel' : leg.to.stock !== undefined ? 'free fuel' : leg.to.scanned ? 'surveyed' : `ring ×${RING_VALUE[leg.to.ring]}`;
+    ctx.font = font(11, 700);
+    const ww = ctx.measureText(what).width;
+    const far = leg.to.ring !== undefined && leg.to.ring >= 2 && !leg.to.scanned;
+    text(ctx, what, x + pw - 12, ty, { size: 11, weight: 700, color: far ? (leg.to.ring >= 4 ? COLORS.magenta : COLORS.amber) : COLORS.dim, align: 'right' });
+    const name = leg.to.id === 'station' ? 'Kestrel' : leg.to.name;
+    text(ctx, name, x + 34, ty, { size: fitSize(ctx, name, pw - 54 - ww, 13), weight: 700, color: leg.to.hidden ? COLORS.magenta : COLORS.ink });
+    text(ctx, `${formatNumber(leg.dist)}u · ${Math.ceil(leg.fuel)} fuel · ${leg.days.toFixed(1)} d`, x + 34, ty + 16, { size: 12, weight: 600, color: bad ? COLORS.red : COLORS.cyan });
+    ty += 42;
+  });
+  if (plan.legs.length > room) {
+    text(ctx, `+${plan.legs.length - room} more`, x + 34, ty - 6, { size: 11, color: COLORS.dim });
+    ty += 10;
+  }
+  ty += 4;
+  ctx.strokeStyle = 'rgba(127,224,255,0.25)';
+  ctx.beginPath();
+  ctx.moveTo(x + 12, ty - 10);
+  ctx.lineTo(x + pw - 12, ty - 10);
+  ctx.stroke();
+  const fuelLeft = plan.fuelLeft;
+  label(ctx, 'FUEL AFTER ROUTE', x + 12, ty + 6, COLORS.dim, 11);
+  text(ctx, `${Math.round(fuelLeft)} / ${SHIP.fuelMax}`, x + pw - 12, ty + 6, { size: 13, weight: 700, color: fuelLeft < 0 ? COLORS.red : COLORS.amber, align: 'right' });
+  gauge(ctx, x + 12, ty + 13, pw - 24, 6, fuelLeft / SHIP.fuelMax, COLORS.amber, { segments: 24 });
+  ty += 34;
+  label(ctx, 'DAYS LEFT AFTER ROUTE', x + 12, ty + 6, COLORS.dim, 11);
+  text(ctx, `${Math.max(0, Math.floor(plan.daysLeft))} d`, x + pw - 12, ty + 6, { size: 13, weight: 700, color: plan.daysLeft < 0 ? COLORS.red : COLORS.ink, align: 'right' });
+  gauge(ctx, x + 12, ty + 13, pw - 24, 6, plan.daysLeft / CLOCK.voyageDays, COLORS.cyan, { segments: 24 });
+  ty += 30;
+  const hintsY = y + ph - 50;
+  if (hover && ty + 58 < hintsY) {
+    const title = hover.hidden ? 'ECHO TARGET' : hover.id === 'station' ? 'WAYSTATION' : hover.stock !== undefined ? `FUEL DEPOT · ${Math.floor(hover.stock)} FREE` : 'CHARTED WORLD';
+    panel(ctx, x + 8, ty, pw - 16, 56, { notch: 6, edge: COLORS.amber + '99', opaque: true });
+    label(ctx, title, x + 18, ty + 17, COLORS.amber, 11);
+    text(ctx, hover.name, x + 18, ty + 34, { size: 13, weight: 700, color: hover.hidden ? COLORS.magenta : COLORS.ink });
+    const leg = estimateLeg(state.ship, hover);
+    const ring = hover.ring !== undefined && hover.id !== 'station' ? ` · ring ×${RING_VALUE[hover.ring]}` : '';
+    text(ctx, `${formatNumber(leg.dist)}u · ~${Math.ceil(leg.fuel)} fuel${ring}`, x + 18, ty + 49, { size: 11, color: COLORS.dim });
+  }
+  label(ctx, 'CLICK  ADD / DROP · M  BACK', x + 12, hintsY, COLORS.dim, 11);
+  label(ctx, 'RIGHT-CLICK  UNDO · C  CLEAR', x + 12, hintsY + 16, COLORS.dim, 11);
+  label(ctx, `SURVEYED ${state.stats.scans} · CHARTED ${state.sector.planets.filter((p) => p.charted).length}/${state.sector.planets.length}`, x + 12, hintsY + 34, COLORS.cyan, 11);
 }

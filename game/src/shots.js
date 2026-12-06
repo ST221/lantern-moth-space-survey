@@ -1,13 +1,14 @@
-// The screenshot scenes behind ?shot=voyage|cruise|salvage|impact|corona|bank|map|discovery|report (&moment=s after a sweep). Each one flies a real voyage
+// The screenshot scenes behind ?shot=cover|voyage|scan|cruise|salvage|impact|corona|bank|map|discovery|report (&moment=s after a sweep). Each one flies a real voyage
 // from a fresh sector under the autopilot (same controls, same fuel, same clock, same scans
 // as a player), stopping at the moment the scene needs, so the same seed gives the same frame.
-import { STEP, CLOCK, RIFT, FLIGHT_LEAN, FLIGHT_LEAN_CARD } from './config.js';
+import { STEP, CLOCK, RIFT, SCAN, FLIGHT_LEAN, FLIGHT_LEAN_CARD } from './config.js';
 import { createFeedback } from './sim/feedback.js';
 import { createVoyage, stepVoyage, dock, undock, buyFuel, buyHull, endVoyage, daysLeft, EV_HIT, EV_CACHE, EV_RIFT } from './sim/voyage.js';
 import { startScan } from './sim/scanner.js';
 import { steerTo } from './sim/autopilot.js';
 import { estimateLeg } from './sim/route.js';
 import { followShip, focusOf } from './art/scene.js';
+import { openSky } from './ui/hud.js';
 import { SCREEN } from './render.js';
 
 /** Fly to `target` and settle beside it; `watch(state)` may return true to stop mid-flight. */
@@ -112,14 +113,16 @@ export function stageShot(name, seed, camera, coverScans = 3, moment = NaN) {
   const state = createVoyage(seed);
   let screen = SCREEN.FLIGHT;
   let hover = null;
+  let frame = null; // a world the camera should take in along with the ship
   if (name === 'map') {
     pilotVoyage(state, { maxScans: 5 });
     const open = state.sector.planets.filter((p) => !p.scanned && p.charted && !p.hidden);
     const near = (o) => (a, b) => Math.hypot(a.x - o.x, a.y - o.y) - Math.hypot(b.x - o.x, b.y - o.y);
     const hidden = state.sector.planets.find((p) => p.hidden && p.revealed && !p.scanned);
     const first = open.slice().sort(near(state.ship))[0];
-    const second = hidden ? open.filter((p) => p !== first && p.star !== first.star).sort(near(hidden))[0] : open[1];
-    state.route = [first, second, hidden, state.sector.station].filter(Boolean).map((p) => p.id);
+    // Never the first world again: with no echo target the second stop is the next charted world.
+    const second = hidden ? open.filter((p) => p !== first && p.star !== first.star).sort(near(hidden))[0] : open.filter((p) => p !== first).sort(near(first))[0];
+    state.route = [first, second, hidden, state.sector.station].filter(Boolean).map((p) => p.id).filter((id, i, all) => all.indexOf(id) === i);
     hover = hidden ?? second ?? null;
     state.card = null;
     screen = SCREEN.MAP;
@@ -199,6 +202,48 @@ export function stageShot(name, seed, camera, coverScans = 3, moment = NaN) {
     let got = false;
     for (let i = 0; i < 240 && !got; i += 1) got = !!(stepVoyage(state, { thrust: true, retro: false, turn: 0 }, STEP) & EV_CACHE);
     for (let t = 0; t < (Number.isFinite(moment) ? moment : 0.45); t += STEP) stepVoyage(state, { thrust: false, retro: false, turn: 0 }, STEP);
+  } else if (name === 'scan') {
+    // A sweep in progress: the lantern's beam on the world, sweep fronts running out to it, the
+    // world lit, the progress ring part-way round and SWEEPING on the console.
+    pilotVoyage(state, { maxScans: coverScans - 1 });
+    const target = nextWorld(state);
+    flyTo(state, target, target.r + 150);
+    // As in play, starting a sweep puts the last survey card away.
+    if (startScan(state)) state.card = null;
+    const stopAt = Number.isFinite(moment) ? moment : 0.55;
+    while (state.scan && state.scan.progress < stopAt) stepVoyage(state, { thrust: false, retro: true, turn: 0 }, STEP);
+  } else if (name === 'cover') {
+    // The cover: the Moth at full burn for the next world. She coasted in on a slant (a cool blue
+    // wake), then lit both engines for it, so the amber stretch of wake bends round toward the
+    // world and the nose leads the drift. A real run of the rules, slid onto its final spot.
+    pilotVoyage(state, { maxScans: coverScans });
+    const target = nextWorld(state);
+    const after = state.sector.planets.filter((p) => !p.scanned && p.id !== target.id && !p.hidden)
+      .sort((a, b) => Math.hypot(a.x - target.x, a.y - target.y) - Math.hypot(b.x - target.x, b.y - target.y))[0];
+    state.route = [target.id, after ? after.id : 'station', 'station'].filter((id, i, all) => all.indexOf(id) === i);
+    const dir = -0.55; // flying right and up the screen, toward the world
+    const coast = 1.0, burn = 0.75;
+    // The run starts back along the approach, with the caches set aside so none is collected on
+    // the way (they are put back after): the frame shows the burn, not a pickup.
+    const caches = state.caches.list.splice(0);
+    placeShip(state, { x: target.x - Math.cos(dir) * 1100, y: target.y - Math.sin(dir) * 1100 + 260, vx: Math.cos(dir + 1.05) * 235, vy: Math.sin(dir + 1.05) * 235, angle: dir, fuel: Math.max(state.ship.fuel, 96) });
+    for (let t = 0; t < coast + burn; t += STEP) {
+      const burning = t >= coast;
+      // Coasting, the nose swings round to the world; burning, it holds there.
+      const turn = burning ? 0 : Math.max(-1, Math.min(1, (dir - state.ship.angle) * 4));
+      stepVoyage(state, { thrust: burning, retro: false, turn }, STEP);
+    }
+    // Slide the whole run (wake and exhaust with it) so the Moth ends just outside the world's
+    // sweep range, on the line she is flying.
+    const head = Math.atan2(state.ship.vy, state.ship.vx);
+    const gap = target.r + SCAN.range + 20;
+    const dx = target.x - Math.cos(head) * gap - state.ship.x, dy = target.y - Math.sin(head) * gap - state.ship.y;
+    for (const o of [state.ship, ...state.trail, ...state.particles]) {
+      o.x += dx;
+      o.y += dy;
+    }
+    state.caches.list.push(...caches);
+    frame = target;
   } else if (name === 'cruise') {
     // The Moth burning hard for the next world with its wake curling away behind.
     pilotVoyage(state, { maxScans: coverScans });
@@ -228,5 +273,12 @@ export function stageShot(name, seed, camera, coverScans = 3, moment = NaN) {
   }
   camera.lean = state.card ? FLIGHT_LEAN_CARD : FLIGHT_LEAN;
   followShip(camera, state.ship, 0, true, state.sector, focusOf(state));
+  if (frame) {
+    // The Moth low and left in the open sky, the bend of her wake behind her, the world ahead.
+    const sky = openSky(camera.w, camera.h);
+    camera.zoom = camera.baseZoom;
+    camera.x = state.ship.x - (sky.x + sky.w * 0.34 - camera.w / 2) / camera.zoom;
+    camera.y = state.ship.y - (sky.y + sky.h * 0.7 - camera.h / 2) / camera.zoom;
+  }
   return { state, screen, hover, time: state.time };
 }

@@ -2,7 +2,7 @@
 // orbits, suns, worlds with their names, belts, the waystation, the plotted course, the scan
 // sweep, the wake and exhaust, and the Lantern Moth itself. Names sit on label plates that
 // never run under a console panel or off the screen.
-import { SCAN, RIFT } from '../config.js';
+import { SCAN, RIFT, FLIGHT_LEAN_CARD } from '../config.js';
 import { rimDistance } from '../sim/rift.js';
 import { drawBackdrop } from './backdrop.js';
 import { drawStar } from './stars.js';
@@ -14,7 +14,7 @@ import { starOf, STYLES } from '../sim/sector.js';
 import { COLORS, TYPE, labelWidth, label, plate, overlaps } from '../ui/theme.js';
 import { drawWorldEffects } from './effects.js';
 import { drawCaches, drawCachePops } from './caches.js';
-import { isMobile, worldTagBoxes } from '../ui/layout.js';
+import { isMobile, isCompact, compactFrame, legacyUi, worldTagBoxes } from '../ui/layout.js';
 
 export function createCamera(w, h, zoom) {
   return { x: 0, y: 0, zoom, w, h };
@@ -53,10 +53,13 @@ export function followShip(camera, ship, dt, snap = false, sector = null, focus 
   // In flight the log and radar fill the right of the screen, so the view is centred on the open
   // sky left of them (camera.lean px): space ahead is in sight whichever way the Moth flies.
   // The mobile console sits above and below the sky rather than beside it: no lean.
-  const lean = isMobile() ? 0 : (camera.lean ?? 0) / camera.zoom;
+  // Compact: the open sky is narrower and the card narrower still, so the lean is worked out from
+  // the compact console's boxes (the card is up when the game asks for the card lean).
+  const frame = isCompact() && camera.lean ? compactFrame(camera.w, camera.h, camera.lean === FLIGHT_LEAN_CARD) : null;
+  const lean = isMobile() ? 0 : (frame ? frame.lean : camera.lean ?? 0) / camera.zoom;
   tx += lean;
   // Keep the ship inside a calm central box of the open sky.
-  const boxX = camera.w * 0.2 / camera.zoom, boxY = camera.h * 0.17 / camera.zoom;
+  const boxX = (frame ? frame.box : camera.w * 0.2) / camera.zoom, boxY = camera.h * 0.17 / camera.zoom;
   tx = Math.max(ship.x + lean - boxX, Math.min(ship.x + lean + boxX, tx));
   ty = Math.max(ship.y - boxY, Math.min(ship.y + boxY, ty));
   const k = snap ? 1 : 1 - Math.exp(-dt * 3);
@@ -92,6 +95,25 @@ function drawScanSweep(ctx, state, toScreen, zoom, time, tags) {
   const swing = Math.sin(state.scan.progress * Math.PI * 4) * 0.6;
   const nx = -Math.sin(ang), ny = Math.cos(ang);
   const cx = p.x + nx * r * swing, cy = p.y + ny * r * swing;
+  // The world answers: a warm halo round it while the lantern holds it.
+  const halo = ctx.createRadialGradient(p.x, p.y, r * 0.9, p.x, p.y, r * 1.55);
+  halo.addColorStop(0, 'rgba(255,214,140,0.42)');
+  halo.addColorStop(1, 'rgba(255,214,140,0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, r * 1.55, 0, Math.PI * 2);
+  ctx.fill();
+  // Sweep fronts: arcs that leave the lantern and travel out to the world.
+  const reach = Math.hypot(p.x - s.x, p.y - s.y);
+  const spread = Math.min(0.9, Math.atan2(r * 1.2, reach));
+  ctx.lineWidth = 2.5;
+  for (let k = 0; k < 4; k += 1) {
+    const t = (time * 0.9 + k / 4) % 1;
+    ctx.strokeStyle = `rgba(255,214,140,${0.75 * (1 - t) * Math.min(1, t * 6)})`;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, Math.max(4, reach * t), ang - spread, ang + spread);
+    ctx.stroke();
+  }
   const beam = ctx.createLinearGradient(s.x, s.y, cx, cy);
   beam.addColorStop(0, 'rgba(255,224,150,0.65)');
   beam.addColorStop(1, 'rgba(255,224,150,0.06)');
@@ -149,11 +171,14 @@ function placeTags(ctx, tags, w, h, occluders) {
   const placed = [];
   tags.sort((a, b) => a.priority - b.priority);
   const mobile = isMobile();
+  // Compact: the same sizes as on a phone, in real screen px (the world is drawn scaled).
+  const compactK = isCompact() ? 1 / legacyUi() : 0;
   if (mobile) worldTagBoxes.length = 0;
   for (const tag of tags) {
     if (tag.x < 0 || tag.x > w) continue;
     // Mobile: world labels two sizes up, so the smallest line is 11 px on a phone.
     if (mobile) tag.lines = tag.lines.map(([str, color, size]) => [str, color, Math.max(11, size + 2)]);
+    else if (compactK) tag.lines = tag.lines.map(([str, color, size]) => [str, color, Math.max(11, size + 2) * compactK]);
     const widths = tag.lines.map(([str, , size]) => labelWidth(ctx, str, size));
     const bw = Math.max(...widths) + 20;
     const bh = tag.lines.reduce((sum, [, , size]) => sum + size + 5, 0) + 9;
